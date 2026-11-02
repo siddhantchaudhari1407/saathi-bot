@@ -246,6 +246,20 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = update.message.text or ""
     msg_id = update.message.message_id if update.message else None
 
+    # Fast path: user typed reset (with or without slash, in any supported language)
+    text_clean = text.strip().lower()
+    if text_clean in ["reset", "/reset", "रिसेट", "रीसेट", "रीसेट करा", "पुन्हा सुरू करा", "रीसेट करो", "રીસેટ", "restart"]:
+        logger.info("Reset requested via text by user %s", user_id)
+        await execute_reset(
+            context=context,
+            user_id=user_id,
+            chat_id=chat_id,
+            from_msg_id=msg_id,
+            username=tg_user.username or "",
+            first_name=tg_user.first_name or "",
+        )
+        return
+
     # Check for session timeout (auto-reset if inactive)
     if await is_session_expired(user_id):
         logger.info("Session expired for user %s, auto-resetting session...", user_id)

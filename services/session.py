@@ -21,11 +21,12 @@ async def clear_recent_messages(
     chat_id: int,
     from_msg_id: int | None = None,
     stop_msg_id: int | None = None,
-    limit: int = 100,
+    limit: int = 40,
     keep_msg_ids: set[int] | None = None,
 ) -> int:
     """
     Delete recent messages backwards from from_msg_id.
+    Stops immediately if it reaches messages older than 48 hours ("can't be deleted for everyone").
     Never deletes any message ID present in keep_msg_ids.
     """
     if not from_msg_id:
@@ -35,19 +36,26 @@ async def clear_recent_messages(
     start = from_msg_id
     floor = max(1, start - limit)
     if stop_msg_id and stop_msg_id > 0:
-        floor = max(1, min(floor, stop_msg_id - 5))
+        floor = max(floor, stop_msg_id)
 
     deleted_count = 0
-    for msg_id in range(start, floor, -1):
+    consecutive_failures = 0
+    for msg_id in range(start, floor - 1, -1):
         if msg_id in keep:
             continue
         try:
             await context.bot.delete_message(chat_id=chat_id, message_id=msg_id)
             deleted_count += 1
-            if deleted_count % 15 == 0:
-                await asyncio.sleep(0.05)
-        except Exception:
-            pass
+            consecutive_failures = 0
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if "can't be deleted for everyone" in err_str or "too old" in err_str:
+                logger.info("Reached messages older than 48 hours at msg_id %s; stopping backwards deletion.", msg_id)
+                break
+            consecutive_failures += 1
+            if consecutive_failures >= 10:
+                break
+
     return deleted_count
 
 
@@ -61,62 +69,42 @@ async def execute_reset(
 ) -> None:
     """
     Perform reset when user says /reset:
-    - Everything in the chat is deleted EXCEPT the language texts and buttons.
+    - Recent conversation messages are deleted.
+    - Sends fresh language selection message with the full 4-language intro & buttons.
     - Wipes in-memory user data.
     - Resets DB user session/language preference to 'auto' (preserving scheduled medicines).
-    - Ensures language selection message remains in chat and active.
     """
-    from handlers.start import get_language_markup, send_new_user_welcome
-    from welcome import WELCOME_NEW_COMBINED
+    from handlers.start import send_new_user_welcome
 
-    # Retrieve tracked language message id
+    # Retrieve tracked old language message id to delete it cleanly if possible
     user_data = await db.get_user(user_id)
-    lang_msg_id = (user_data or {}).get("language_msg_id") or 0
-    if not lang_msg_id:
-        lang_msg_id = context.bot_data.get(f"lang_msg_{chat_id}") or 0
+    old_lang_msg_id = (user_data or {}).get("language_msg_id") or 0
+    if not old_lang_msg_id:
+        old_lang_msg_id = context.bot_data.get(f"lang_msg_{chat_id}") or 0
 
-    keep_ids = set()
-    if lang_msg_id and lang_msg_id > 0:
-        keep_ids.add(lang_msg_id)
-
-    # 1. Delete everything in the chat except the language texts
+    # 1. Delete recent conversation messages
     if from_msg_id:
         await clear_recent_messages(
             context=context,
             chat_id=chat_id,
             from_msg_id=from_msg_id,
-            stop_msg_id=lang_msg_id if (lang_msg_id and lang_msg_id > 0) else None,
-            limit=100,
-            keep_msg_ids=keep_ids,
+            limit=40,
         )
 
-    # 2. Check if the preserved language message is alive and active on Telegram
-    is_lang_msg_alive = False
-    if lang_msg_id and lang_msg_id > 0:
+    # 2. Try to remove the previous language message so we don't leave duplicates
+    if old_lang_msg_id and old_lang_msg_id > 0:
         try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=lang_msg_id,
-                text=WELCOME_NEW_COMBINED,
-                reply_markup=get_language_markup(),
-            )
-            is_lang_msg_alive = True
-        except Exception as exc:
-            err_str = str(exc).lower()
-            if "not modified" in err_str:
-                is_lang_msg_alive = True
-            else:
-                logger.info("Language message %s not found on Telegram (%s)", lang_msg_id, exc)
-                is_lang_msg_alive = False
+            await context.bot.delete_message(chat_id=chat_id, message_id=old_lang_msg_id)
+        except Exception:
+            pass
 
-    # 3. If there is no surviving language message, send it now
-    if not is_lang_msg_alive:
-        new_lang_id = await send_new_user_welcome(
-            context, chat_id=chat_id, user_id=user_id, send_voice_greeting=False
-        )
-        if new_lang_id:
-            context.bot_data[f"lang_msg_{chat_id}"] = new_lang_id
-            await db.upsert_user(user_id, language_msg_id=new_lang_id)
+    # 3. Always send a fresh, clickable language message at the current bottom of the chat
+    new_lang_id = await send_new_user_welcome(
+        context, chat_id=chat_id, user_id=user_id, send_voice_greeting=False
+    )
+    if new_lang_id:
+        context.bot_data[f"lang_msg_{chat_id}"] = new_lang_id
+        await db.upsert_user(user_id, language_msg_id=new_lang_id)
 
     # 4. Wipe in-memory user data
     if hasattr(context, "user_data") and context.user_data is not None:
@@ -128,7 +116,7 @@ async def execute_reset(
     await db.reset_user(user_id)
     await db.upsert_user(user_id, username=username, first_name=first_name)
 
-    logger.info("Reset complete for user %s: everything deleted except language texts", user_id)
+    logger.info("Reset complete for user %s: recent messages deleted and fresh language onboarding active.", user_id)
 
 
 async def auto_reset_job_callback(context: ContextTypes.DEFAULT_TYPE) -> None:
