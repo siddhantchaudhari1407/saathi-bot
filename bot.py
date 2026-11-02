@@ -129,6 +129,30 @@ def start_healthcheck_server() -> None:
         logger.warning("Could not bind healthcheck server on port %s: %s", port_str, exc)
 
 
+def start_keep_alive_ping() -> None:
+    """Self-ping every 10 minutes to prevent Render free instance from idling/sleeping."""
+    import urllib.request
+    import time
+
+    url = os.getenv("RENDER_EXTERNAL_URL") or "https://saathi-bot.onrender.com/"
+
+    def _ping_loop():
+        time.sleep(30)  # Wait for startup
+        while True:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "SaathiKeepAlive/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    if resp.status == 200:
+                        logger.info("Keep-alive self-ping 200 OK to %s", url)
+            except Exception as e:
+                logger.debug("Keep-alive ping exception: %s", e)
+            time.sleep(600)  # Ping every 10 minutes
+
+    thread = threading.Thread(target=_ping_loop, daemon=True)
+    thread.start()
+    logger.info("✅ Keep-alive self-ping thread started (target: %s)", url)
+
+
 def main() -> None:
     token = os.getenv("TELEGRAM_TOKEN")
     if not token:
@@ -183,6 +207,7 @@ def main() -> None:
 
     # Start cloud healthcheck server if PORT is set
     start_healthcheck_server()
+    start_keep_alive_ping()
 
     # ── Start polling ─────────────────────────────────────────────
     logger.info("Starting Saathi bot in polling mode …")
