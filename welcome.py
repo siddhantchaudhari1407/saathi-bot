@@ -499,4 +499,11 @@ OPEN_APP_LABEL = {
     "gu": "{emoji} {app} ખોલો",
 }
 
+SET_ALARM_BUTTON_LABEL = {
+    "mr": "⏰ फोनवर अलार्म सेट करा",
+    "hi": "⏰ फोन पर अलार्म लगाएं",
+    "en": "⏰ Set Alarm on Phone",
+    "gu": "⏰ ફોન પર એલાર્મ સેટ કરો",
+}
+
 

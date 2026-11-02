@@ -20,6 +20,7 @@ Features:
 
 import logging
 import re
+import urllib.parse
 from datetime import datetime, timezone, timedelta
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -58,6 +59,7 @@ from welcome import (
     MEDICINE_EDIT_BUTTONS,
     MEDICINE_ADD_PROMPT,
     OPEN_APP_LABEL,
+    SET_ALARM_BUTTON_LABEL,
 )
 from handlers.start import send_new_user_welcome
 
@@ -85,6 +87,43 @@ def _contains_reel_or_video_url(text: str) -> bool:
         "facebook.com/share",
         "tiktok.com",
     ])
+
+
+def build_phone_alarm_link(title: str, timing_str: str, details: str = "", recurring: bool = False) -> str:
+    """Generate a 1-tap Google Calendar / phone alarm link.
+    Opens directly in Android/iOS calendar apps to save the reminder/alarm with sound.
+    """
+    try:
+        m = re.search(r"(\d{1,2})[:.](\d{2})", str(timing_str))
+        if m:
+            hour = int(m.group(1))
+            minute = int(m.group(2))
+        else:
+            parts = str(timing_str).strip().split(":")
+            hour = int(parts[0])
+            minute = int(parts[1]) if len(parts) > 1 else 0
+    except Exception:
+        hour, minute = 8, 0
+
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist_tz)
+    alarm_ist = now_ist.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if alarm_ist <= now_ist:
+        alarm_ist += timedelta(days=1)
+
+    alarm_utc = alarm_ist.astimezone(timezone.utc)
+    end_utc = alarm_utc + timedelta(minutes=15)
+
+    start_fmt = alarm_utc.strftime("%Y%m%dT%H%M%SZ")
+    end_fmt = end_utc.strftime("%Y%m%dT%H%M%SZ")
+
+    text_param = urllib.parse.quote(f"⏰ {title}")
+    details_param = urllib.parse.quote(details or f"Reminder: {title}")
+
+    url = f"https://calendar.google.com/calendar/render?action=TEMPLATE&text={text_param}&dates={start_fmt}/{end_fmt}&details={details_param}"
+    if recurring:
+        url += "&recur=RRULE:FREQ=DAILY"
+    return url
 
 
 def get_cab_markup(lang: str = "en") -> InlineKeyboardMarkup:
@@ -544,6 +583,15 @@ async def _process_and_reply(
         rem_id = await db.add_reminder(user_id, timing, what_remind, display_lang)
         schedule_reminder(context.application, user_id, timing, what_remind, display_lang, rem_id)
         list_text, markup = await format_medicine_list_response(user_id, display_lang)
+        alarm_url = build_phone_alarm_link(
+            title=name,
+            timing_str=timing,
+            details=f"Medicine: {name} {dosage} at {timing} IST\n{instructions}".strip(),
+            recurring=True,
+        )
+        alarm_btn_label = SET_ALARM_BUTTON_LABEL.get(display_lang, SET_ALARM_BUTTON_LABEL["en"])
+        new_keyboard = [[InlineKeyboardButton(alarm_btn_label, url=alarm_url)]] + list(markup.inline_keyboard)
+        markup = InlineKeyboardMarkup(new_keyboard)
         confirm_intro = {
             "en": f"✅ Added *{name}* at {timing} IST! Here is your updated medicine list:\n\n",
             "hi": f"✅ *{name}* ({timing} IST) को लिस्ट में जोड़ दिया गया है! आपकी नई दवाई लिस्ट:\n\n",
@@ -683,7 +731,15 @@ async def _handle_reminder(
     confirm = REMINDER_CONFIRM.get(lang, REMINDER_CONFIRM["en"]).format(
         time=f"{remind_at} IST", what=what
     )
-    await _send_text_and_voice(context, chat_id, confirm, lang)
+    alarm_url = build_phone_alarm_link(
+        title=what,
+        timing_str=remind_at,
+        details=f"Reminder: {what} at {remind_at} IST",
+        recurring=False,
+    )
+    alarm_btn_label = SET_ALARM_BUTTON_LABEL.get(lang, SET_ALARM_BUTTON_LABEL["en"])
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(alarm_btn_label, url=alarm_url)]])
+    await _send_text_and_voice(context, chat_id, confirm, lang, reply_markup=markup)
 
 
 # ── Category selection callback ───────────────────────────────────
@@ -778,6 +834,15 @@ async def medicine_time_callback(update: Update, context: ContextTypes.DEFAULT_T
         time=f"{remind_at} IST", what=what
     )
     list_text, markup = await format_medicine_list_response(user_id, lang)
+    alarm_url = build_phone_alarm_link(
+        title=what,
+        timing_str=remind_at,
+        details=f"Medicine: {what} at {remind_at} IST",
+        recurring=True,
+    )
+    alarm_btn_label = SET_ALARM_BUTTON_LABEL.get(lang, SET_ALARM_BUTTON_LABEL["en"])
+    new_keyboard = [[InlineKeyboardButton(alarm_btn_label, url=alarm_url)]] + list(markup.inline_keyboard)
+    markup = InlineKeyboardMarkup(new_keyboard)
     full_msg = f"{confirm}\n\n{list_text}"
     await _send_text_and_voice(context, chat_id, full_msg, lang, reply_markup=markup)
 
