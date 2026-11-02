@@ -1,0 +1,12 @@
+.env
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+logs/*.log
+*.db
+test_voice.mp3
+test_output.pdf
+test_output.xlsx
+.DS_Store

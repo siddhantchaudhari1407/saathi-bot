@@ -1,0 +1,161 @@
+"""
+bot.py  –  Saathi Telegram Bot entry point.
+
+Run:
+    python bot.py
+"""
+
+import asyncio
+import logging
+import os
+import sys
+from pathlib import Path
+
+# Fix Unicode on Windows consoles (cp1252 → UTF-8)
+try:
+    if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if sys.stderr.encoding and sys.stderr.encoding.lower() != "utf-8":
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+from dotenv import load_dotenv
+from telegram import Update
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    filters,
+    ContextTypes,
+)
+
+load_dotenv()
+
+# ── Logging setup ─────────────────────────────────────────────────
+LOG_DIR = Path("logs")
+LOG_DIR.mkdir(exist_ok=True)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler(LOG_DIR / "saathi.log", encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger(__name__)
+
+# ── Import handlers ───────────────────────────────────────────────
+from handlers.start import start_handler
+from handlers.language import language_command, language_callback
+from handlers.voice_toggle import voice_toggle_command
+from handlers.help import help_command
+from handlers.reset import reset_command
+from handlers.message import (
+    handle_text,
+    handle_voice,
+    handle_video,
+    handle_photo,
+    step_callback,
+    category_callback,
+    app_select_callback,
+    recipe_sample_callback,
+    medicine_time_callback,
+    medicine_list_callback,
+    medicine_delete_callback,
+    medicine_clear_all_callback,
+    medicine_add_prompt_callback,
+)
+from db import init_db, get_user
+from services.reminders import restore_reminders
+from welcome import GENERIC_ERROR
+
+
+async def post_init(application: Application) -> None:
+    """Called after the bot is initialised but before polling starts."""
+    await init_db()
+    await restore_reminders(application)
+    bot_info = await application.bot.get_me()
+    logger.info("✅ Saathi is running as @%s (%s)", bot_info.username, bot_info.first_name)
+    print(f"✅ Saathi is running as @{bot_info.username}")
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Global error handler: log error and inform user kindly."""
+    logger.error("Exception while handling an update: %s", context.error, exc_info=context.error)
+
+    if isinstance(update, Update) and update.effective_chat:
+        try:
+            user_id = update.effective_user.id if update.effective_user else None
+            lang = "hi"
+            if user_id:
+                user = await get_user(user_id)
+                if user and user.get("language") and user["language"] != "auto":
+                    lang = user["language"]
+            error_msg = GENERIC_ERROR.get(lang, GENERIC_ERROR["en"])
+            await context.bot.send_message(chat_id=update.effective_chat.id, text=error_msg)
+        except Exception as e:
+            logger.error("Failed to send error message to user: %s", e)
+
+
+def main() -> None:
+    token = os.getenv("TELEGRAM_TOKEN")
+    if not token:
+        logger.error("TELEGRAM_TOKEN is not set. Check your .env file.")
+        sys.exit(1)
+
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if not gemini_key:
+        logger.error("GEMINI_API_KEY is not set. Check your .env file.")
+        sys.exit(1)
+
+    app = (
+        Application.builder()
+        .token(token)
+        .post_init(post_init)
+        .read_timeout(30.0)
+        .write_timeout(30.0)
+        .connect_timeout(30.0)
+        .pool_timeout(30.0)
+        .build()
+    )
+
+    # ── Register handlers ─────────────────────────────────────────
+
+    # Commands
+    app.add_handler(CommandHandler("start", start_handler))
+    app.add_handler(CommandHandler("language", language_command))
+    app.add_handler(CommandHandler("voice", voice_toggle_command))
+    app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("reset", reset_command))
+
+    # Callback queries (inline buttons)
+    app.add_handler(CallbackQueryHandler(language_callback, pattern=r"^lang_"))
+    app.add_handler(CallbackQueryHandler(category_callback, pattern=r"^cat_"))
+    app.add_handler(CallbackQueryHandler(app_select_callback, pattern=r"^app_"))
+    app.add_handler(CallbackQueryHandler(recipe_sample_callback, pattern=r"^recipe_sample_"))
+    app.add_handler(CallbackQueryHandler(medicine_time_callback, pattern=r"^med_time_"))
+    app.add_handler(CallbackQueryHandler(medicine_list_callback, pattern=r"^med_list$"))
+    app.add_handler(CallbackQueryHandler(medicine_delete_callback, pattern=r"^med_del_\d+$"))
+    app.add_handler(CallbackQueryHandler(medicine_clear_all_callback, pattern=r"^med_clear_all$"))
+    app.add_handler(CallbackQueryHandler(medicine_add_prompt_callback, pattern=r"^med_add_prompt$"))
+    app.add_handler(CallbackQueryHandler(step_callback, pattern=r"^step_(next|repeat)_\d+$"))
+
+    # Messages
+    app.add_handler(MessageHandler(filters.VOICE, handle_voice))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE, handle_video))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+
+    # Error handling
+    app.add_error_handler(error_handler)
+
+    # ── Start polling ─────────────────────────────────────────────
+    logger.info("Starting Saathi bot in polling mode …")
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()
