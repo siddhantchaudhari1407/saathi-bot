@@ -73,39 +73,10 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     user = update.effective_user
     chat_id = update.effective_chat.id
 
-    existing = await db.get_user(user.id)
-
-    if not existing:
-        # Brand-new user
-        await db.upsert_user(
-            user.id,
-            username=user.username or "",
-            first_name=user.first_name or "",
-        )
-        await send_new_user_welcome(context, chat_id=chat_id, user_id=user.id)
-    else:
-        # Returning user: if language is not yet chosen, show language buttons
-        lang = existing.get("language", "auto")
-        if lang == "auto":
-            await send_new_user_welcome(context, chat_id=chat_id, user_id=user.id)
-            return
-        lang = existing.get("language", "auto")
-        if lang == "auto":
-            lang = "hi"
-
-        last_seen = await db.get_last_seen(user.id)
-        now = datetime.now(timezone.utc)
-        is_long_absence = (
-            last_seen is None or (now - last_seen) > timedelta(minutes=15)
-        )
-
-        name_part = f", {existing['user_name']}" if existing.get("user_name") else ""
-        text = WELCOME_BACK.get(lang, WELCOME_BACK["hi"]).format(name_part=name_part)
-
-        voice_buf = text_to_voice(text, lang)
-        if voice_buf:
-            await context.bot.send_voice(chat_id=chat_id, voice=voice_buf)
-        else:
-            await context.bot.send_message(chat_id=chat_id, text=text)
-
-        await db.upsert_user(user.id)
+    await db.upsert_user(
+        user.id,
+        username=user.username or "",
+        first_name=user.first_name or "",
+    )
+    # Always present the 4-language welcome card with buttons on /start
+    await send_new_user_welcome(context, chat_id=chat_id, user_id=user.id)

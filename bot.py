@@ -6,6 +6,7 @@ Run:
 """
 
 import asyncio
+import collections
 import logging
 import os
 import sys
@@ -39,12 +40,26 @@ load_dotenv()
 LOG_DIR = Path("logs")
 LOG_DIR.mkdir(exist_ok=True)
 
+_RECENT_LOGS = collections.deque(maxlen=60)
+
+class _MemoryLogHandler(logging.Handler):
+    def emit(self, record):
+        try:
+            msg = self.format(record)
+            _RECENT_LOGS.append(msg)
+        except Exception:
+            pass
+
+memory_handler = _MemoryLogHandler()
+memory_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=[
         logging.StreamHandler(sys.stdout),
         logging.FileHandler(LOG_DIR / "saathi.log", encoding="utf-8"),
+        memory_handler,
     ],
 )
 logger = logging.getLogger(__name__)
@@ -103,12 +118,16 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 class _HealthCheckHandler(BaseHTTPRequestHandler):
-    """Simple HTTP handler to satisfy cloud hosting healthchecks (Railway, Render, Koyeb)."""
+    """HTTP handler for cloud healthchecks and remote diagnostics."""
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"Saathi Bot is running 24/7!\n")
+        if self.path.startswith("/logs") or self.path.startswith("/status"):
+            logs_text = "\n".join(_RECENT_LOGS) if _RECENT_LOGS else "No logs recorded yet."
+            self.wfile.write(f"=== Saathi Live Diagnostic Logs ===\n{logs_text}\n".encode("utf-8"))
+        else:
+            self.wfile.write(b"Saathi Bot is running 24/7!\n")
 
     def log_message(self, format, *args):
         pass  # keep logs clean
@@ -154,14 +173,14 @@ def start_keep_alive_ping() -> None:
 
 
 def main() -> None:
-    token = os.getenv("TELEGRAM_TOKEN")
+    token = os.getenv("TELEGRAM_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
-        logger.error("TELEGRAM_TOKEN is not set. Check your .env file.")
+        logger.error("TELEGRAM_TOKEN or TELEGRAM_BOT_TOKEN is not set.")
         sys.exit(1)
 
     gemini_key = os.getenv("GEMINI_API_KEY")
     if not gemini_key:
-        logger.error("GEMINI_API_KEY is not set. Check your .env file.")
+        logger.error("GEMINI_API_KEY is not set.")
         sys.exit(1)
 
     app = (
