@@ -25,6 +25,7 @@ except Exception:
 
 from dotenv import load_dotenv
 from telegram import Update
+from telegram.request import HTTPXRequest
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -183,14 +184,21 @@ def main() -> None:
         logger.error("GEMINI_API_KEY is not set.")
         sys.exit(1)
 
+    req = HTTPXRequest(
+        connection_pool_size=10,
+        read_timeout=30.0,
+        write_timeout=30.0,
+        connect_timeout=30.0,
+        pool_timeout=30.0,
+        http_version="1.1",
+    )
+
     app = (
         Application.builder()
         .token(token)
+        .request(req)
+        .get_updates_request(req)
         .post_init(post_init)
-        .read_timeout(30.0)
-        .write_timeout(30.0)
-        .connect_timeout(30.0)
-        .pool_timeout(30.0)
         .build()
     )
 

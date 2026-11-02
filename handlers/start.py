@@ -2,6 +2,7 @@
 handlers/start.py  –  /start command and new-user onboarding for Saathi (Voice-First).
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 
@@ -46,12 +47,25 @@ async def send_new_user_welcome(
 
     welcome_text = WELCOME_NEW_COMBINED
 
-    # 1. Send dedicated text message with clickable language buttons (never deleted, always working)
-    msg = await context.bot.send_message(
-        chat_id=chat_id,
-        text=welcome_text,
-        reply_markup=markup,
-    )
+    # 1. Send dedicated text message with clickable language buttons (with retry)
+    msg = None
+    for attempt in range(3):
+        try:
+            msg = await context.bot.send_message(
+                chat_id=chat_id,
+                text=welcome_text,
+                reply_markup=markup,
+            )
+            break
+        except Exception as exc:
+            if attempt == 2:
+                logger.error("Failed to send welcome message after 3 attempts: %s", exc)
+                return 0
+            await asyncio.sleep(1.0)
+
+    if not msg:
+        return 0
+
     msg_id = msg.message_id
     context.bot_data[f"lang_msg_{chat_id}"] = msg_id
     if user_id:

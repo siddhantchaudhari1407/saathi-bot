@@ -652,8 +652,15 @@ async def _send_text_and_voice(
     if not text:
         return
 
-    # 1. Send clean readable text with buttons
-    await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+    # 1. Send clean readable text with buttons (with retry)
+    for attempt in range(3):
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+            break
+        except Exception as exc:
+            if attempt == 2:
+                logger.error("Failed to send message to chat %s: %s", chat_id, exc)
+            await asyncio.sleep(1.0)
 
     # 2. Send matching voice note
     voice_buf = text_to_voice(text, lang)
