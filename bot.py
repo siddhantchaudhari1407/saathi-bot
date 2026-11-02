@@ -9,6 +9,8 @@ import asyncio
 import logging
 import os
 import sys
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
 # Fix Unicode on Windows consoles (cp1252 → UTF-8)
@@ -100,6 +102,33 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
             logger.error("Failed to send error message to user: %s", e)
 
 
+class _HealthCheckHandler(BaseHTTPRequestHandler):
+    """Simple HTTP handler to satisfy cloud hosting healthchecks (Railway, Render, Koyeb)."""
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Saathi Bot is running 24/7!\n")
+
+    def log_message(self, format, *args):
+        pass  # keep logs clean
+
+
+def start_healthcheck_server() -> None:
+    """Start HTTP server if PORT environment variable is set by cloud platform."""
+    port_str = os.getenv("PORT")
+    if not port_str:
+        return
+    try:
+        port = int(port_str)
+        server = HTTPServer(("0.0.0.0", port), _HealthCheckHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        logger.info("✅ Cloud healthcheck HTTP server listening on port %d", port)
+    except Exception as exc:
+        logger.warning("Could not bind healthcheck server on port %s: %s", port_str, exc)
+
+
 def main() -> None:
     token = os.getenv("TELEGRAM_TOKEN")
     if not token:
@@ -151,6 +180,9 @@ def main() -> None:
 
     # Error handling
     app.add_error_handler(error_handler)
+
+    # Start cloud healthcheck server if PORT is set
+    start_healthcheck_server()
 
     # ── Start polling ─────────────────────────────────────────────
     logger.info("Starting Saathi bot in polling mode …")
