@@ -11,7 +11,6 @@ import db
 from welcome import (
     LANGUAGE_PROMPT,
     LANGUAGE_SET_CONFIRM,
-    ASK_NAME,
     SERVICE_MENU_TEXT,
     SERVICE_MENU_BUTTONS,
 )
@@ -81,14 +80,7 @@ async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     else:
         confirm = LANGUAGE_SET_CONFIRM.get(lang_code, LANGUAGE_SET_CONFIRM["en"])
 
-    # If first time, ask name gently
-    user_data = await db.get_user(user_id)
-    ask = ""
-    if user_data and not user_data.get("name_asked"):
-        ask = "\n" + ASK_NAME.get(effective_lang, ASK_NAME["en"])
-        await db.upsert_user(user_id, name_asked=1)
-
-    spoken_text = f"{confirm}{ask}".strip()
+    spoken_text = confirm.strip()
 
     # DO NOT delete query.message so user's message/onboarding history remains visible.
 
